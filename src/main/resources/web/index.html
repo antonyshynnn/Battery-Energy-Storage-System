@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>BESS Optimizer — оптимальне керування накопичувачем</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#1d2433;--mut:#6b7385;--line:#e2e6ee;--pri:#1f4e9c;--pri2:#e8eef9;--chg:#2f9e6b;--dis:#e08a1e;--price:#1f4e9c;--bad:#c0392b}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 "Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#14306b;color:#fff;padding:12px 24px;display:flex;align-items:center;gap:16px}
+header h1{font-size:18px;margin:0;font-weight:600}header small{opacity:.75}
+.badge{margin-left:auto;background:#ffffff22;border:1px solid #ffffff44;border-radius:12px;padding:3px 12px;font-size:12px}
+nav{background:#fff;border-bottom:1px solid var(--line);padding:0 24px;display:flex;gap:4px}
+nav button{border:0;background:none;padding:12px 18px;font:inherit;color:var(--mut);cursor:pointer;border-bottom:3px solid transparent}
+nav button.on{color:var(--pri);border-color:var(--pri);font-weight:600}
+main{padding:20px 24px;max-width:1280px;margin:0 auto}
+.tab{display:none}.tab.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
+.card h3{margin:0 0 10px;font-size:15px}
+.row{display:flex;gap:16px;flex-wrap:wrap}.row>*{flex:1;min-width:260px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi b{display:block;font-size:22px;margin-top:2px}.kpi span{color:var(--mut);font-size:12px}
+.kpi.good b{color:var(--chg)}.kpi.warn b{color:var(--bad)}
+label{display:block;font-size:12px;color:var(--mut);margin:10px 0 3px}
+input,select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff}
+button.act{background:var(--pri);color:#fff;border:0;border-radius:6px;padding:8px 16px;font:inherit;cursor:pointer}
+button.act.sec{background:#fff;color:var(--pri);border:1px solid var(--pri)}
+.bar{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:14px}.bar>div{min-width:150px}
+table{border-collapse:collapse;width:100%}th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:600;font-size:12px}
+tr.hl td{background:var(--pri2);font-weight:600}
+svg text{font:11px "Segoe UI",Arial,sans-serif;fill:#566}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--mut);margin-top:4px;flex-wrap:wrap}.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:5px;vertical-align:-2px}
+.log{font:12px/1.6 Consolas,monospace;background:#0f1b33;color:#cfe0ff;border-radius:8px;padding:10px 14px;min-height:120px;white-space:pre}
+.note{color:var(--mut);font-size:12px;margin-top:8px}
+.gauge{height:26px;border-radius:13px;background:#e6ebf4;overflow:hidden;position:relative}.gauge div{height:100%;background:linear-gradient(90deg,#2f9e6b,#6cc79c)}
+.gauge span{position:absolute;left:0;right:0;top:3px;text-align:center;font-weight:600}
+.spin{color:var(--mut);padding:30px;text-align:center}
+</style>
+</head>
+<body>
+<header><h1>BESS Optimizer</h1><small>Оптимальне керування накопичувачем електроенергії за динамічного ціноутворення</small><span class="badge" id="devbadge">Пристрій: симуляція</span></header>
+<nav id="nav">
+  <button data-t="plan" class="on">План доби</button>
+  <button data-t="params">Параметри</button>
+  <button data-t="econ">Економічна оцінка</button>
+  <button data-t="dev">Пристрій</button>
+</nav>
+<main>
+
+<section class="tab on" id="t-plan">
+  <div class="bar">
+    <div><label>Дата (РДН, 2026)</label><input type="date" id="pdate"></div>
+    <div><label>Стратегія</label><select id="pstrat">
+      <option value="prop">Запропонований метод (ДП + знос)</option><option value="naive">ДП без урахування зносу</option>
+      <option value="thr">Порогова (rule-based)</option><option value="oracle">Оракул (ідеальний прогноз)</option></select></div>
+    <div><button class="act" id="pgo">Розрахувати</button></div>
+    <div style="flex:3;text-align:right;color:var(--mut)" id="pinfo"></div>
+  </div>
+  <div class="kpis" id="pkpi"></div>
+  <div class="card"><h3>Ціна електроенергії та рішення накопичувача</h3><div id="c-price"></div>
+    <div class="legend"><span><i style="background:var(--price)"></i>Ціна для споживача, грн/кВт·год</span><span><i style="background:var(--chg);opacity:.35"></i>Заряд з мережі</span><span><i style="background:var(--dis);opacity:.35"></i>Розряд на навантаження</span></div></div>
+  <div class="row">
+    <div class="card"><h3>Рівень заряду (SoC)</h3><div id="c-soc"></div><div class="legend"><span><i style="background:#d9e6d8"></i>Рекомендоване вікно 20–80 %</span></div></div>
+    <div class="card"><h3>Потужності, Вт</h3><div id="c-pow"></div><div class="legend"><span><i style="background:var(--chg)"></i>Заряд (+)</span><span><i style="background:var(--dis)"></i>Розряд (−)</span><span><i style="background:#14306b"></i>Споживання з мережі</span></div></div>
+  </div>
+</section>
+
+<section class="tab" id="t-params">
+  <div class="row">
+    <div class="card">
+      <h3>Накопичувач</h3>
+      <label>Тип пристрою</label>
+      <select id="f-device"><option value="st">Стаціонарна система LFP, 5 кВт·год / 2,5 кВт</option><option value="rp">Портативна станція EcoFlow RIVER Pro, 0,72 кВт·год / 0,66 кВт</option></select>
+      <label>Вартість заміни акумулятора C<sub>bat</sub>, грн</label><input type="number" id="f-cbat" step="500">
+      <label>Ресурс до 80 % ємності N<sub>ref</sub>, повних циклів</label><input type="number" id="f-nref" step="100">
+      <label>Мінімальний рівень заряду SoC<sub>min</sub>, частки</label><input type="number" id="f-socmin" step="0.01" min="0" max="0.5">
+      <div class="note" id="kappa"></div>
+    </div>
+    <div class="card">
+      <h3>Споживач і економіка</h3>
+      <label>Профіль навантаження (будинок REFIT)</label><select id="f-house"></select>
+      <label>Ставка дисконтування</label><input type="number" id="f-rate" step="0.01" value="0.15">
+      <label>Вага резерву на відключення, грн/кВт·год</label><input type="number" id="f-wres" step="1" value="0">
+      <label>Стратегія за замовчуванням</label>
+      <select id="f-strat"><option value="prop">Запропонований метод</option><option value="naive">ДП без зносу</option><option value="thr">Порогова</option><option value="oracle">Оракул</option></select>
+      <div style="margin-top:14px"><button class="act" id="fsave">Застосувати та перерахувати</button></div>
+    </div>
+    <div class="card">
+      <h3>Умова життєздатності циклу</h3>
+      <p>Цикл заряд–розряд (2.16) економічно виправданий, якщо виручка від розряду покриває втрати на ККД і подвійний знос:</p>
+      <p style="background:var(--pri2);padding:10px;border-radius:8px"><b>η<sub>з</sub>·η<sub>р</sub>·c<sub>hi</sub> − c<sub>lo</sub>  &gt;  2·κ<sub>0</sub>·ḡ·η<sub>з</sub></b></p>
+      <div id="be"></div>
+      <div class="note">κ<sub>0</sub> = C<sub>bat</sub>(1−ρ)/(N<sub>ref</sub>·E). Це локальна умова; фактичне рішення приймає ДП з урахуванням резерву та календарного старіння.</div>
+    </div>
+  </div>
+</section>
+
+<section class="tab" id="t-econ">
+  <div class="bar"><div><button class="act" id="ego">Розрахувати за весь період</button></div><div class="note" id="einfo" style="flex:3"></div></div>
+  <div id="econ-body"><div class="spin">Натисніть «Розрахувати» — буде виконано ретроспективне тестування чотирьох стратегій на реальних цінах РДН.</div></div>
+</section>
+
+<section class="tab" id="t-dev">
+  <div class="row">
+    <div class="card" style="max-width:420px">
+      <h3>Стан пристрою</h3>
+      <div class="gauge"><div id="g-fill" style="width:50%"></div><span id="g-txt">SoC 50 %</span></div>
+      <table style="margin-top:12px">
+        <tr><td>Адаптер</td><td id="d-ad">SimulatedDevice (DeviceAdapter)</td></tr>
+        <tr><td>Поточний режим</td><td id="d-mode">—</td></tr>
+        <tr><td>Тактів виконано</td><td id="d-n">0</td></tr>
+        <tr><td>Час розв’язання ДП (макс.)</td><td id="d-ms">—</td></tr>
+        <tr><td>Безпечний режим</td><td id="d-safe">ні</td></tr>
+      </table>
+      <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="act" id="dt1">Такт +1 год</button><button class="act sec" id="dt24">+24 год</button><button class="act sec" id="drs">Скинути</button>
+      </div>
+      <div class="note">Кожен такт: читання стану → прогноз → розв’язання ДП → перевірка меж → команда через адаптер. Для реального пристрою замість SimulatedDevice підключається EcoFlowAdapter.</div>
+    </div>
+    <div style="flex:2">
+      <div class="card"><h3>SoC та ціна за ходом керування</h3><div id="c-live"></div></div>
+      <div class="card"><h3>Журнал команд</h3><div class="log" id="d-log">Журнал порожній. Натисніть «Такт +1 год».</div></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+const S={device:'st',house:1,cbat:60000,nref:6000,socmin:0.10,rate:0.15,wres:0,strat:'prop',day:120,cfg:null};
+const $=id=>document.getElementById(id);
+const fmt=(x,d=0)=>Number(x).toLocaleString('uk-UA',{minimumFractionDigits:d,maximumFractionDigits:d});
+const qs=()=>`device=${S.device}&house=${S.house}&cbat=${S.cbat}&nref=${S.nref}&socmin=${S.socmin}&wres=${S.wres}&rate=${S.rate}`;
+const api=async p=>{const r=await fetch(p);const j=await r.json();if(j.error)throw new Error(j.error);return j};
+const NS='http://www.w3.org/2000/svg';
+
+/* ---- мінімальна бібліотека SVG-графіків ---- */
+function chart(el,{w=620,h=250,ml=46,mr=14,mt=12,mb=28,x0=0,x1=24,y0,y1,yt=5,xt=[0,4,8,12,16,20,24],ytf=v=>v,xlab='година доби'},draw){
+  const iw=w-ml-mr, ih=h-mt-mb, X=v=>ml+(v-x0)/(x1-x0)*iw, Y=v=>mt+ih-(v-y0)/(y1-y0)*ih; let s=`<svg viewBox="0 0 ${w} ${h}" width="100%">`;
+  for(let i=0;i<=yt;i++){const v=y0+(y1-y0)*i/yt,y=Y(v);s+=`<line x1="${ml}" x2="${w-mr}" y1="${y}" y2="${y}" stroke="#e8ebf2"/><text x="${ml-6}" y="${y+4}" text-anchor="end">${ytf(v)}</text>`}
+  xt.forEach(v=>s+=`<text x="${X(v)}" y="${h-10}" text-anchor="middle">${v}:00</text>`);
+  s+=draw(X,Y,{iw,ih,ml,mt,w,h})+`<line x1="${ml}" x2="${w-mr}" y1="${mt+ih}" y2="${mt+ih}" stroke="#9aa"/></svg>`; el.innerHTML=s;
+}
+
+/* ---- екран «План доби» ---- */
+async function loadPlan(){
+  $('pinfo').textContent='розрахунок…';
+  const dt=$('pdate').value; const day=Math.round((new Date(dt)-new Date(S.cfg.start))/864e5); S.day=day;
+  const strat=$('pstrat').value;
+  let p; try{p=await api(`/api/plan?${qs()}&day=${day}&strategy=${strat}`)}catch(e){$('pinfo').textContent='Помилка: '+e.message;return}
+  $('pdate').value=p.date; $('pinfo').textContent=`${p.strategy} · κ₀ = ${p.kappa0} грн/кВт·год`;
+  $('pkpi').innerHTML=[
+    ['Вартість без накопичувача',fmt(p.costNoBat,2)+' грн',''],['Вартість з накопичувачем',fmt(p.costNet,2)+' грн',''],
+    ['Економія за добу',fmt(p.saving,2)+' грн',p.saving>0?'good':'warn'],['Вартість зносу',fmt(p.wear,2)+' грн',''],
+    ['Заряджено / віддано',fmt(p.chargedKwh,2)+' / '+fmt(p.dischargedKwh,2)+' кВт·год',''],['Макс. час розв’язання ДП',fmt(p.solveMs,1)+' мс','']
+  ].map(k=>`<div class="kpi ${k[2]}"><span>${k[0]}</span><b>${k[1]}</b></div>`).join('');
+  const pm=Math.ceil(Math.max(...p.price)*1.05/4)*4;
+  chart($('c-price'),{w:1180,h:300,y0:0,y1:pm,yt:pm/4,ytf:v=>v.toFixed(0)},(X,Y,g)=>{let s='';
+    p.u.forEach((u,h)=>{if(Math.abs(u)>1)s+=`<rect x="${X(h)}" y="${g.mt}" width="${X(h+1)-X(h)}" height="${g.ih}" fill="${u>0?'var(--chg)':'var(--dis)'}" opacity=".25"/>`});
+    p.price.forEach((v,h)=>s+=`<rect x="${X(h)+1}" y="${Y(v)}" width="${X(h+1)-X(h)-2}" height="${Y(0)-Y(v)}" fill="var(--price)" opacity=".85"/>`);return s});
+  chart($('c-soc'),{w:560,h:260,y0:0,y1:100,ytf:v=>v+'%',xt:[0,6,12,18,24]},(X,Y,g)=>{
+    let s=`<rect x="${g.ml}" y="${Y(80)}" width="${g.iw}" height="${Y(20)-Y(80)}" fill="#d9e6d8" opacity=".7"/>`;
+    s+=`<polyline fill="none" stroke="var(--pri)" stroke-width="2.4" points="${p.soc.map((v,h)=>X(h)+','+Y(v*100)).join(' ')}"/>`;
+    p.soc.forEach((v,h)=>s+=`<circle cx="${X(h)}" cy="${Y(v*100)}" r="2.6" fill="var(--pri)"/>`);return s});
+  const mx=Math.max(1000,...p.grid,...p.u.map(Math.abs),...p.load)*1.1;
+  chart($('c-pow'),{w:560,h:260,y0:-Math.ceil(mx/500)*500/2,y1:Math.ceil(mx/500)*500,ytf:v=>v,xt:[0,6,12,18,24]},(X,Y,g)=>{let s='';
+    p.u.forEach((u,h)=>s+=`<rect x="${X(h)+1}" y="${u>0?Y(u):Y(0)}" width="${X(h+1)-X(h)-2}" height="${Math.abs(Y(u)-Y(0))}" fill="${u>0?'var(--chg)':'var(--dis)'}"/>`);
+    s+=`<polyline fill="none" stroke="#14306b" stroke-width="2" points="${p.grid.map((v,h)=>X(h+.5)+','+Y(v)).join(' ')}"/>`;
+    s+=`<line x1="${g.ml}" x2="${g.w-14}" y1="${Y(0)}" y2="${Y(0)}" stroke="#778"/>`;return s});
+}
+
+/* ---- екран «Параметри» ---- */
+function syncForm(){
+  $('f-device').value=S.device;$('f-cbat').value=S.cbat;$('f-nref').value=S.nref;$('f-socmin').value=S.socmin;$('f-house').value=S.house;$('f-rate').value=S.rate;$('f-wres').value=S.wres;$('f-strat').value=S.strat;
+  const E=S.device==='st'?5.0:0.72, k=S.cbat/(S.nref*E);
+  $('kappa').innerHTML=`Питома вартість зносу: <b>κ₀ = ${fmt(k,2)} грн/кВт·год</b> (ємність ${E} кВт·год)`;
+  const eta=0.93,clo=1.8,chi=(clo+2*k*eta)/(eta*eta);$('be').innerHTML=`<table><tr><th>Показник</th><th>Значення</th></tr><tr><td>κ₀, грн/кВт·год</td><td>${fmt(k,2)}</td></tr><tr><td>ККД заряду / розряду (номінал)</td><td>0,93 / 0,93</td></tr><tr><td>Мінімальна ціна розряду c<sub>hi</sub> за c<sub>lo</sub> = 1,8 грн/кВт·год (ḡ = 1)</td><td>≈ ${fmt(chi,2)} грн/кВт·год</td></tr></table>`;
+  $('devbadge').textContent='Пристрій: симуляція · '+(S.device==='st'?'LFP 5 кВт·год':'RIVER Pro');
+}
+function readForm(){S.device=$('f-device').value;S.cbat=+$('f-cbat').value;S.nref=+$('f-nref').value;S.socmin=+$('f-socmin').value;S.house=+$('f-house').value;S.rate=+$('f-rate').value;S.wres=+$('f-wres').value;S.strat=$('f-strat').value}
+$('f-device').onchange=()=>{const d=$('f-device').value;const c=S.cfg[d==='st'?'stat':'rp'];$('f-cbat').value=c.cBat;$('f-nref').value=c.nRef;readForm();syncForm()};
+['f-cbat','f-nref'].forEach(i=>$(i).oninput=()=>{readForm();syncForm()});
+$('fsave').onclick=()=>{readForm();syncForm();$('pstrat').value=S.strat;show('plan');loadPlan();$('econ-body').innerHTML='<div class="spin">Параметри змінено — натисніть «Розрахувати».</div>'};
+
+/* ---- екран «Економічна оцінка» ---- */
+async function loadEcon(){
+  $('econ-body').innerHTML='<div class="spin">Виконується ретроспективне тестування на реальних цінах РДН…</div>';
+  let e; try{e=await api(`/api/econ?${qs()}`)}catch(x){$('econ-body').innerHTML='Помилка: '+x.message;return}
+  const prop=e.rows.find(r=>r.id==='prop'), mx=Math.max(...e.rows.map(r=>r.annual),1)*1.15;
+  const labels={thr:'Порогова',naive:'ДП без зносу',prop:'Запропонований',oracle:'Оракул'};
+  let bars=chartHTML(e.rows,mx,labels);
+  $('einfo').textContent=`Оцінено ${e.days} діб · κ₀ = ${e.kappa0} грн/кВт·год · річна економія = економія за період × 365/${e.days}`;
+  $('econ-body').innerHTML=`<div class="kpis">
+    <div class="kpi ${prop.annual>0?'good':'warn'}"><span>Річна економія (метод)</span><b>${fmt(prop.annual)} грн</b></div>
+    <div class="kpi ${e.npv>0?'good':'warn'}"><span>NPV за 10 років, ставка ${fmt(e.rate*100)} %</span><b>${fmt(e.npv)} грн</b></div>
+    <div class="kpi"><span>Простий термін окупності</span><b>${e.payback>0?fmt(e.payback,1)+' р.':'не окупається'}</b></div>
+    <div class="kpi"><span>Еквівалентних повних циклів</span><b>${fmt(prop.efc)}</b></div></div>
+  <div class="row"><div class="card"><h3>Економія за період за стратегіями, грн</h3>${bars}</div>
+  <div class="card"><h3>Порівняння стратегій</h3><table><tr><th>Стратегія</th><th>Економія, грн</th><th>Знос, грн</th><th>EFC</th></tr>${e.rows.map(r=>`<tr class="${r.id==='prop'?'hl':''}"><td>${r.name}</td><td>${fmt(r.saving)}</td><td>${fmt(r.wear)}</td><td>${fmt(r.efc)}</td></tr>`).join('')}</table>
+  <div class="note">Вартість без накопичувача за період: ${fmt(e.baseline)} грн. Інвестиція в NPV — повна вартість акумулятора.</div></div></div>`;
+}
+function chartHTML(rows,mx,labels){
+  const w=520,h=260,ml=60,mb=36,mt=14; const ih=h-mt-mb,iw=w-ml-10,bw=iw/rows.length; let s=`<svg viewBox="0 0 ${w} ${h}" width="100%">`;
+  for(let i=0;i<=4;i++){const v=mx*i/4,y=mt+ih-v/mx*ih;s+=`<line x1="${ml}" x2="${w-10}" y1="${y}" y2="${y}" stroke="#e8ebf2"/><text x="${ml-6}" y="${y+4}" text-anchor="end">${fmt(v)}</text>`}
+  rows.forEach((r,j)=>{const y=mt+ih-Math.max(0,r.annual)/mx*ih;
+    s+=`<rect x="${ml+j*bw+bw*.18}" y="${y}" width="${bw*.64}" height="${mt+ih-y}" fill="${r.id==='prop'?'var(--pri)':'#9db3d8'}"/><text x="${ml+j*bw+bw/2}" y="${y-5}" text-anchor="middle">${fmt(r.annual)}</text><text x="${ml+j*bw+bw/2}" y="${h-14}" text-anchor="middle">${labels[r.id]}</text>`});
+  return s+`</svg><div class="note">Стовпці — річна екстраполяція, грн/рік.</div>`;
+}
+let S_days=314;
+
+/* ---- екран «Пристрій» ---- */
+function renderLive(st){
+  if(!st.ready){return}
+  const soc=st.soc;$('g-fill').style.width=soc*100+'%';$('g-txt').textContent=`SoC ${(soc*100).toFixed(0)} % · ${fmt(soc*st.eNomWh)} Вт·год`;
+  $('d-n').textContent=st.applied;$('d-safe').textContent=st.safe?'так':'ні';
+  const last=st.hist[st.hist.length-1];
+  if(last){const u=last[3];$('d-mode').innerHTML=u>1?`<span style="color:var(--chg)">ЗАРЯД ${fmt(u)} Вт</span>`:u<-1?`<span style="color:var(--dis)">РОЗРЯД ${fmt(-u)} Вт</span>`:'ОЧІКУВАННЯ';$('d-ms').textContent=fmt(Math.max(...st.hist.map(h=>h[5])),1)+' мс'}
+  $('d-log').textContent=st.cmds.length?st.cmds.join('\n'):'Журнал порожній. Натисніть «Такт +1 год».';
+  const n=Math.max(24,st.hist.length);const pm=Math.max(5,...st.hist.map(h=>h[1]))*1.1;
+  chart($('c-live'),{w:880,h:260,x1:n,xt:[...Array(7)].map((_,i)=>Math.round(n*i/6)),y0:0,y1:100,ytf:v=>v+'%',yt:5},(X,Y,g)=>{let s='';
+    st.hist.forEach((h,i)=>s+=`<rect x="${X(i)+1}" y="${Y(h[1]/pm*100)}" width="${Math.max(1,X(i+1)-X(i)-2)}" height="${Y(0)-Y(h[1]/pm*100)}" fill="var(--price)" opacity=".28"/>`);
+    s+=`<polyline fill="none" stroke="var(--pri)" stroke-width="2.4" points="${st.hist.map((h,i)=>X(i)+','+Y(h[2]*100)).join(' ')}"/>`;return s});
+}
+const liveUrl=n=>`/api/live/tick?${qs()}&day=${S.day}&n=${n}`;
+$('dt1').onclick=async()=>renderLive(await api(liveUrl(1)));
+$('dt24').onclick=async()=>renderLive(await api(liveUrl(24)));
+$('drs').onclick=async()=>{await api(`/api/live/reset?${qs()}&day=${S.day}`);$('d-log').textContent='Журнал порожній.';$('g-fill').style.width='50%';$('g-txt').textContent='SoC 50 %';$('d-n').textContent=0;$('d-mode').textContent='—';$('d-ms').textContent='—';$('c-live').innerHTML=''};
+
+/* ---- навігація ---- */
+function show(t){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.id==='t-'+t))}
+$('nav').onclick=e=>{const t=e.target.dataset.t;if(t)show(t)};
+$('pgo').onclick=loadPlan;$('ego').onclick=loadEcon;$('pdate').onchange=loadPlan;$('pstrat').onchange=loadPlan;
+
+(async()=>{
+  S.cfg=await api('/api/config');S_days=S.cfg.days-S.cfg.warm;
+  $('f-house').innerHTML=S.cfg.houses.map(h=>`<option value="${h}">Будинок ${h}</option>`).join('');
+  const d0=new Date(S.cfg.start);const lo=new Date(d0.getTime()+S.cfg.warm*864e5),hi=new Date(d0.getTime()+(S.cfg.days-1)*864e5);
+  $('pdate').min=lo.toISOString().slice(0,10);$('pdate').max=hi.toISOString().slice(0,10);
+  const q=new URLSearchParams(location.search);
+  const dd=new Date(d0.getTime()+(+q.get('day')||S.day)*864e5);$('pdate').value=dd.toISOString().slice(0,10);
+  syncForm();loadPlan();
+  if(q.get('tab')){show(q.get('tab'))}
+})();
+</script>
+</body>
+</html>

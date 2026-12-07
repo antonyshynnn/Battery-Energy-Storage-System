@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Наочний алгоритм оптимального керування накопичувачем (ДП + вартість зносу)</title>
+<style>
+:root{--bg:#fff;--fg:#1d2433;--mut:#5b6577;--line:#d6dbe5;--acc:#1f4e9c;--red:#b22222;--ora:#e69138;--grn:#d9ead3}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 "Times New Roman",serif;color:var(--fg);background:var(--bg)}
+.wrap{max-width:1040px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 4px}p.s{margin:0 0 12px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:300px 1fr;gap:16px}@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.panel{border:1px solid var(--line);border-radius:8px;padding:12px}
+label{display:block;margin-top:9px;font-size:14px}label b{float:right;font-weight:normal;color:var(--acc)}
+input[type=range]{width:100%}
+canvas{width:100%;height:auto;display:block}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}td,th{border:1px solid var(--line);padding:4px 6px;text-align:right}th:first-child,td:first-child{text-align:left}
+th{background:#f1f3f8}.pos{color:#1b7a2d}.neg{color:var(--red)}
+.legend span{display:inline-block;margin-right:14px;font-size:13px}.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+.note{font-size:13px;color:var(--mut);margin-top:8px}
+button{font:inherit;padding:5px 10px;border:1px solid var(--line);background:#f7f8fb;border-radius:6px;cursor:pointer;margin:4px 4px 0 0}
+</style></head><body><div class="wrap">
+<h1>Наочний алгоритм: динамічне програмування з вартістю зносу</h1>
+<p class="s">Та сама модель, що й у Java-програмі (формули 2.3–2.14 розділу 2): нелінійний ККД, зони зносу SoC, розряд лише в межах навантаження. Змініть ціни чи вартість акумулятора й побачте, коли алгоритм циклює, а коли ні.</p>
+<div class="grid">
+<div class="panel">
+ <label>Нічна ціна (00–06 год), грн/кВт·год <b id="vN"></b><input id="N" type="range" min="2" max="9" step="0.1" value="4.5"></label>
+ <label>Денна ціна (11–17 год) <b id="vD"></b><input id="D" type="range" min="1" max="9" step="0.1" value="4.2"></label>
+ <label>Вечірній пік (17–23 год) <b id="vP"></b><input id="P" type="range" min="5" max="25" step="0.1" value="19"></label>
+ <label>Вартість заміни акумулятора C<sub>bat</sub>, грн <b id="vC"></b><input id="C" type="range" min="200" max="30000" step="100" value="1000"></label>
+ <label>Ресурс N<sub>ref</sub>, повних циклів <b id="vR"></b><input id="R" type="range" min="300" max="4000" step="50" value="800"></label>
+ <label>Початковий SoC, % <b id="vS"></b><input id="S" type="range" min="5" max="100" step="5" value="50"></label>
+ <label>Штраф зони поза 20–80 % (a<sub>lo</sub>=a<sub>hi</sub>) <b id="vA"></b><input id="A" type="range" min="0" max="6" step="0.1" value="2.5"></label>
+ <div><button id="b1">Дефіцитна доба</button><button id="b2">Звичайна доба</button><button id="b3">Дорогий акумулятор</button></div>
+ <p class="note">κ<sub>0</sub> = C<sub>bat</sub>/(N<sub>ref</sub>·E<sub>nom</sub>) = <span id="k0"></span> грн/кВт·год. Поріг циклу за (2.16) для вікна: ціна розряду ≥ <span id="thr"></span> грн/кВт·год за ночної <span id="cl"></span>.</p>
+</div>
+<div class="panel">
+ <canvas id="cv1" width="760" height="230"></canvas>
+ <canvas id="cv2" width="760" height="270"></canvas>
+ <div class="legend"><span><i style="background:#1f4e9c"></i>ДП із вартістю зносу (запропонований)</span><span><i style="background:#555;border-top:2px dotted #555;height:0"></i>ДП без зносу, лінійний ККД</span><span><i style="background:#b22222"></i>ціна</span><span><i style="background:#8a8f99"></i>навантаження</span></div>
+ <table><thead><tr><th>Стратегія (за добу, грн)</th><th>Енергія</th><th>Знос</th><th>Разом</th><th>Економія vs без батареї</th></tr></thead><tbody id="tb"></tbody></table>
+ <p class="note">Ціни роздрібні (з ПДВ та розподілом). Навантаження – типовий нелінійний побутовий профіль 70–560 Вт. Пристрій споживає 6 Вт у режимі очікування. Параметри ККД і зносу – орієнтовні й підлягають калібруванню.</p>
+</div></div></div>
+<script>
+const P={eNom:720,sMin:.05,sMax:1,pCh:660,pDis:600,eC:.93,bC:.08,eD:.93,bD:.08,p0:6,rho:0,sLo:.2,sHi:.8,m:2,gam:.3,yrs:10,aH:5};
+const load=[70,70,320,95,100,95,95,260,330,320,100,100,320,310,280,110,110,140,390,395,460,560,500,365].map((v,i)=>v);
+function params(){const g=id=>+document.getElementById(id).value;return Object.assign({},P,{cBat:g('C'),nRef:g('R'),aLo:g('A'),aHi:g('A')*.5})}
+function prices(){const g=id=>+document.getElementById(id).value,n=g('N'),d=g('D'),p=g('P'),w=[];
+ for(let h=0;h<24;h++){let c;if(h<6)c=n;else if(h<7)c=n*1.2;else if(h<11)c=Math.max(n*1.55,n+1);else if(h<17)c=d;else if(h<23)c=p*(0.9+0.1*Math.sin((h-17)/6*Math.PI));else c=n*1.2;w.push(c)}return w}
+function mk(p,nonlin,wear){const NG=1000,Gt=[0];const g=s=>s<p.sLo?1+p.aLo*Math.pow((p.sLo-s)/p.sLo,p.m):s>p.sHi?1+p.aHi*Math.pow((s-p.sHi)/(1-p.sHi),p.m):1;
+ for(let i=1;i<=NG;i++)Gt.push(Gt[i-1]+.5*(g((i-1)/NG)+g(i/NG))/NG);
+ const G=s=>{const x=Math.max(0,Math.min(1,s))*NG,i=Math.min(NG-1,Math.floor(x));return Gt[i]+(x-i)*(Gt[i+1]-Gt[i])};
+ const k0=p.cBat*(1-p.rho)/(p.nRef*p.eNom/1000),h0=p.cBat*(1-p.rho)/(p.yrs*8760);
+ return{p,k0,
+  etaC:u=>nonlin?p.eC-p.bC*u/p.pCh:p.eC,etaD:u=>nonlin?p.eD-p.bD*u/p.pDis:p.eD,
+  pChMax:s=>s<=.8?p.pCh:p.pCh*Math.max(.15,(1-s)/.2),
+  next(s,u){return s+(u>0?this.etaC(u)*u:u<0?u/this.etaD(-u):0)/p.eNom},
+  cyc(s,s2,u){if(!wear)return 0;const r=Math.abs(u)/(u>0?p.pCh:p.pDis);return k0*(p.eNom/1000)*(1+p.gam*r*r)*Math.abs(G(s2)-G(s))},
+  cal(s){if(!wear||s<=p.sHi)return 0;return h0*p.aH*Math.pow((s-p.sHi)/(1-p.sHi),2)}}}
+function fit(M,s,u,bound,up){let s2=M.next(s,u);if(up?s2<=bound:s2>=bound)return u;let lo=0,hi=1;for(let i=0;i<40;i++){const m=(lo+hi)/2,s3=M.next(s,u*m);(up?s3<=bound:s3>=bound)?lo=m:hi=m}return u*lo}
+function controls(M,s,L){const p=M.p,c=[0],pc=M.pChMax(s),pd=Math.min(L,p.pDis);for(let k=1;k<=8;k++)c.push(pc*k/8);for(let j=1;j<=8;j++)c.push(-pd*j/8);
+ if(M.next(s,pc)>p.sMax)c.push(fit(M,s,pc,p.sMax,true));if(pd>0&&M.next(s,-pd)<p.sMin)c.push(fit(M,s,-pd,p.sMin,false));return c}
+function solve(M,s0,price,ld){const p=M.p,H=price.length,n=121,ds=(p.sMax-p.sMin)/(n-1),V=[];const lam=price.reduce((a,b)=>a+b,0)/H;
+ const itp=(v,s)=>{const x=(s-p.sMin)/ds,i=Math.floor(x);return i<0?v[0]:i>=n-1?v[n-1]:v[i]+(x-i)*(v[i+1]-v[i])};
+ const step=(s,s2,u,c,L)=>c*Math.max(0,L+u+p.p0)/1000+M.cyc(s,s2,u)+M.cal(s2);
+ V[H]=Array.from({length:n},(_,i)=>-lam*p.eD*(p.eNom/1000)*(p.sMin+i*ds-s0));
+ for(let t=H-1;t>=0;t--){V[t]=[];for(let i=0;i<n;i++){const s=p.sMin+i*ds;let b=1e18;for(const u of controls(M,s,ld[t])){let s2=M.next(s,u);if(s2<p.sMin-1e-9||s2>p.sMax+1e-9)continue;s2=Math.max(p.sMin,Math.min(p.sMax,s2));const v=step(s,s2,u,price[t],ld[t])+itp(V[t+1],s2);if(v<b)b=v}V[t][i]=b}}
+ const soc=[s0],u=[];let s=s0;for(let t=0;t<H;t++){let b=1e18,bu=0,bs=s;for(const c of controls(M,s,ld[t])){let s2=M.next(s,c);if(s2<p.sMin-1e-9||s2>p.sMax+1e-9)continue;s2=Math.max(p.sMin,Math.min(p.sMax,s2));const v=step(s,s2,c,price[t],ld[t])+itp(V[t+1],s2);if(v<b){b=v;bu=c;bs=s2}}u.push(bu);s=bs;soc.push(s)}return{soc,u}}
+function evalPlan(T,s0,u,price,ld){let s=s0,e=0,w=0;for(let t=0;t<24;t++){let c=u[t];const s2=T.next(s,c);e+=price[t]*Math.max(0,ld[t]+c+T.p.p0)/1000;w+=T.cyc(s,s2,c)+T.cal(s2);s=s2}return{e,w}}
+function draw(cv,series,opt){const ctx=cv.getContext('2d'),W=cv.width,H=cv.height,L=52,R=opt.r2?52:14,T=14,B=30;ctx.clearRect(0,0,W,H);ctx.font='13px Times New Roman';
+ const X=h=>L+(W-L-R)*h/24;const Y=(v,a)=>T+(H-T-B)*(1-(v-a.min)/(a.max-a.min));
+ if(opt.band){ctx.fillStyle='#d9ead3';ctx.fillRect(L,Y(80,opt.a1),W-L-R,Y(20,opt.a1)-Y(80,opt.a1))}
+ ctx.strokeStyle='#e3e6ee';ctx.fillStyle='#5b6577';ctx.textAlign='right';
+ for(let i=0;i<=4;i++){const v=opt.a1.min+(opt.a1.max-opt.a1.min)*i/4,y=Y(v,opt.a1);ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(W-R,y);ctx.stroke();ctx.fillText(v.toFixed(opt.d1),L-6,y+4)}
+ ctx.textAlign='center';for(let h=0;h<=24;h+=3)ctx.fillText(h,X(h),H-10);
+ ctx.save();ctx.translate(12,(H-B)/2);ctx.rotate(-Math.PI/2);ctx.fillText(opt.y1,0,0);ctx.restore();
+ if(opt.r2){ctx.textAlign='left';for(let i=0;i<=4;i++){const v=opt.a2.min+(opt.a2.max-opt.a2.min)*i/4;ctx.fillText(v.toFixed(0),W-R+6,Y(v,opt.a2)+4)}}
+ for(const s of series){ctx.strokeStyle=s.c;ctx.lineWidth=s.w||2;ctx.setLineDash(s.d||[]);ctx.beginPath();const ax=s.ax2?opt.a2:opt.a1;
+  s.v.forEach((v,i)=>{const x=X(s.step?i:i),y=Y(v,ax);if(s.step){if(i==0)ctx.moveTo(X(0),y);else ctx.lineTo(X(i),Y(s.v[i-1],ax));ctx.lineTo(X(i),y);ctx.lineTo(X(i+1),y)}else i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();ctx.setLineDash([])}
+ ctx.fillStyle='#1d2433';ctx.textAlign='left';ctx.fillText(opt.t,L+4,T+12)}
+function run(){const q=id=>document.getElementById(id);for(const [i,v] of [['N','vN'],['D','vD'],['P','vP'],['C','vC'],['R','vR'],['S','vS'],['A','vA']])q(v).textContent=(+q(i).value).toLocaleString('uk');
+ const p=params(),pr=prices(),s0=+q('S').value/100,full=mk(p,true,true),naive=mk(p,false,false);
+ const A=solve(full,s0,pr,load),B=solve(naive,s0,pr,load);
+ const base=pr.reduce((a,c,t)=>a+c*load[t]/1000,0),ea=evalPlan(full,s0,A.u,pr,load),eb=evalPlan(full,s0,B.u,pr,load);
+ q('k0').textContent=full.k0.toFixed(2);const cl=pr[2];q('cl').textContent=cl.toFixed(1);q('thr').textContent=((cl+2*full.k0*p.eC)/(p.eC*p.eD)).toFixed(1);
+ const row=(n,e,w,ref)=>`<tr><td>${n}</td><td>${e.toFixed(1)}</td><td>${w.toFixed(1)}</td><td>${(e+w).toFixed(1)}</td><td class="${ref-e-w>=0?'pos':'neg'}">${(ref-e-w).toFixed(1)}</td></tr>`;
+ q('tb').innerHTML=row('Без накопичувача',base,0,base)+row('ДП без зносу (лінійна модель)',eb.e,eb.w,base)+row('<b>Запропонований метод</b>',ea.e,ea.w,base);
+ const ymax=Math.max(10,Math.ceil(Math.max(...pr)/2)*2);
+ draw(q('cv1'),[{v:pr,c:'#b22222',step:1},{v:load,c:'#8a8f99',step:1,ax2:1,d:[5,4]}],{a1:{min:0,max:ymax},a2:{min:0,max:600},r2:1,d1:0,y1:'грн/кВт·год',t:'Ціна (суцільна) та навантаження, Вт (штрих, права вісь)'});
+ draw(q('cv2'),[{v:A.soc.map(v=>v*100),c:'#1f4e9c',w:2.6},{v:B.soc.map(v=>v*100),c:'#555',d:[2,4],w:2}],{a1:{min:0,max:100},band:1,d1:0,y1:'SoC, %',t:'Рівень заряду; зелена смуга – вікно 20–80 %'})}
+document.querySelectorAll('input').forEach(i=>i.addEventListener('input',run));
+const set=(o)=>{for(const k in o)document.getElementById(k).value=o[k];run()};
+b1.onclick=()=>set({N:4.5,D:4.2,P:19,C:1000,R:800,S:50,A:2.5});b2.onclick=()=>set({N:5.5,D:4.5,P:11,C:3300,R:800,S:50,A:2.5});b3.onclick=()=>set({N:4.5,D:4.2,P:19,C:25000,R:800,S:50,A:2.5});
+run();
+</script></body></html>

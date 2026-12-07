@@ -1,0 +1,6 @@
+scarcity_prob,peak_factor_note,mean_peak_price,mean_night_price,breakeven_cbat,breakeven_kappa0,saving_at_cbat_1000
+0.00,-,12.13,5.36,1152,2.000,11.43
+0.12,-,12.26,5.39,1172,2.034,13.08
+0.30,-,12.64,5.35,1327,2.305,20.82
+0.60,-,13.91,5.46,1600,2.778,39.57
+1.00,-,14.94,5.37,1853,3.218,59.49
